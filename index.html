@@ -4151,7 +4151,7 @@ async function signUp() {
         email,
         password,
         options: {
-            emailRedirectTo: window.location.origin + "/index.html"
+            emailRedirectTo: window.location.origin + window.location.pathname"
         }
     });
 
