@@ -4015,8 +4015,8 @@ function getCommonalityColors() {
     countries.forEach(country => {
         const iVisited = Boolean(ownVisited[country.code]);
         const friendVisitedCountry = Boolean(friendVisited[country.code]);
-        if (iVisited && friendVisitedCountry) colors[country.code] = "#E53935";      // Both
-        else if (iVisited) colors[country.code] = "#2EAD62";                         // Only me
+        if (iVisited && friendVisitedCountry) colors[country.code] = "#2EAD62";      // Both
+        else if (iVisited) colors[country.code] = "#E53935";                         // Only me
         else if (friendVisitedCountry) colors[country.code] = "#2878D0";             // Only friend
         else colors[country.code] = "#D9DEE5";                                      // Neither
     });
@@ -4439,17 +4439,35 @@ async function respondToRequest(requestId, response) {
 }
 
 async function viewFriendMap(friendId, username) {
-    const { data, error } = await supabaseClient.from("travel_maps")
-        .select("visited").eq("user_id", friendId).maybeSingle();
-    if (error) {
-        setFriendMessage("Could not load friend map: " + error.message, true);
+    if (!currentUser) {
+        setFriendMessage("Please log in again to compare travel maps.", true);
         return;
     }
-    if (!data) {
+
+    // Fetch both maps independently from Supabase. Do not rely on the map
+    // currently displayed, which may be stale or may belong to another friend.
+    const [ownResult, friendResult] = await Promise.all([
+        supabaseClient.from("travel_maps")
+            .select("visited").eq("user_id", currentUser.id).maybeSingle(),
+        supabaseClient.from("travel_maps")
+            .select("visited").eq("user_id", friendId).maybeSingle()
+    ]);
+
+    if (ownResult.error) {
+        setFriendMessage("Could not load your saved map: " + ownResult.error.message, true);
+        return;
+    }
+    if (friendResult.error) {
+        setFriendMessage("Could not load friend map: " + friendResult.error.message, true);
+        return;
+    }
+    if (!friendResult.data) {
         setFriendMessage("This friend has not saved a map yet.");
         return;
     }
-    if (!viewingFriend) ownVisited = { ...visited };
+
+    ownVisited = normalizeVisited(ownResult.data ? ownResult.data.visited : {});
+    const data = friendResult.data;
     viewingFriend = true;
     friendVisited = normalizeVisited(data.visited);
     visited = { ...friendVisited };
