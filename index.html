@@ -119,6 +119,20 @@
         .continent-count { font-size: 18px; color: #39A66B; font-weight: bold; }
         .continent-total { color: #777; font-size: 11px; }
 
+        .friends-panel {
+            background: white; border-radius: 10px; padding: 12px 14px;
+            margin: 8px 0; display: grid; gap: 10px;
+        }
+        .friends-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+        .friends-panel input { padding: 9px 10px; border: 1px solid #ddd; border-radius: 8px; }
+        .friends-list { display: flex; flex-wrap: wrap; gap: 8px; }
+        .friend-item { display: flex; align-items: center; gap: 7px; padding: 7px 9px;
+            border: 1px solid #e2e5e9; border-radius: 8px; }
+        .friend-item button { padding: 7px 10px; }
+        .friend-item .secondary-button { background: #e8eaed; color: #333; }
+        #friend-message { color: #287b4d; min-height: 16px; overflow-wrap: anywhere; }
+        .readonly-notice { background: #fff8e6; color: #765a16; padding: 9px 12px;
+            border-radius: 8px; margin: 7px 0; display: none; }
         @media (max-width: 900px) {
             .continent-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
             #travel-map { height: 48vh !important; min-height: 340px; }
@@ -160,6 +174,30 @@
             <button class="secondary-button" type="button" onclick="logout()">Log out</button>
         </div>
 
+        <div class="friends-panel" id="friends-panel">
+            <h2>Friends</h2>
+            <div class="friends-row">
+                <input id="profile-username" maxlength="24" placeholder="Choose a username (3–24 characters)">
+                <button type="button" onclick="saveUsername()">Save username</button>
+                <span id="my-username"></span>
+            </div>
+            <div class="friends-row">
+                <input id="friend-search" maxlength="40" placeholder="Search by username">
+                <button type="button" onclick="searchUsers()">Search users</button>
+            </div>
+            <div id="friend-search-results" class="friends-list"></div>
+            <div><strong>Incoming requests</strong></div>
+            <div id="incoming-requests" class="friends-list"></div>
+            <div><strong>Your friends</strong></div>
+            <div id="friends-list" class="friends-list"></div>
+            <div id="friend-message"></div>
+        </div>
+
+        <div class="readonly-notice" id="readonly-notice">
+            You are viewing a friend's map. This map is read-only.
+            <button class="secondary-button" type="button" onclick="returnToMyMap()">Return to my map</button>
+        </div>
+
         <div class="stats">
             <div class="count" id="visited-count">0 / 200</div>
             <div>Countries &amp; regions visited</div>
@@ -173,7 +211,7 @@
             <input id="country-search" list="country-list" placeholder="Search for a country, region, or continent...">
             <datalist id="country-list"></datalist>
             <button type="button" onclick="searchCountry()">Search</button>
-            <button class="reset-button" type="button" onclick="resetMap()">Reset</button>
+            <button class="reset-button" id="reset-map-button" type="button" onclick="resetMap()">Reset</button>
         </div>
 
         <div id="message"></div>
@@ -3852,6 +3890,9 @@ let currentUser = null;
 let initializedUserId = null;
 let isInitializing = true;
 let saveQueue = Promise.resolve();
+let viewingFriend = false;
+let ownVisited = {};
+let currentProfile = null;
 
 const map = document.getElementById("travel-map");
 
@@ -3965,7 +4006,7 @@ function updateContinentStats() {
 }
 
 function saveToSupabase() {
-    if (!currentUser || isInitializing) return;
+    if (!currentUser || isInitializing || viewingFriend) return;
 
     const userId = currentUser.id;
     const snapshot = { ...visited };
@@ -4039,11 +4080,18 @@ function updateMap() {
     updateContinentStats();
 
     // Keep a local backup as well as saving to the cloud.
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(visited));
-    saveToSupabase();
+    if (!viewingFriend) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(visited));
+        saveToSupabase();
+    }
 }
 
 function toggleCountry(code) {
+    if (viewingFriend) {
+        document.getElementById("message").textContent =
+            "Friend maps are read-only. Return to your map to make changes.";
+        return;
+    }
     if (!countryIndex[code]) return;
 
     if (visited[code]) {
@@ -4107,12 +4155,219 @@ document.getElementById("country-search").addEventListener("keydown", function(e
 });
 
 function resetMap() {
+    if (viewingFriend) return;
     if (confirm("Are you sure you want to clear all visited countries?")) {
         visited = {};
         updateMap();
         document.getElementById("message").textContent = "Your map has been reset.";
     }
 }
+
+
+// --------------------------------------------------
+// FRIENDS: usernames, requests, accepted friendships,
+// and read-only access to accepted friends' maps.
+// --------------------------------------------------
+
+function setFriendMessage(message, isError = false) {
+    const el = document.getElementById("friend-message");
+    el.textContent = message || "";
+    el.style.color = isError ? "#b42318" : "#287b4d";
+}
+
+function makeFriendButton(label, action, secondary = false) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    if (secondary) button.className = "secondary-button";
+    button.addEventListener("click", action);
+    return button;
+}
+
+async function loadProfileAndFriends() {
+    if (!currentUser) return;
+    const { data: profile, error } = await supabaseClient
+        .from("profiles").select("id, username, display_name")
+        .eq("id", currentUser.id).maybeSingle();
+    if (error) throw error;
+    currentProfile = profile;
+    document.getElementById("my-username").textContent =
+        profile && profile.username ? "Your username: @" + profile.username : "Choose a username to use Friends.";
+    document.getElementById("profile-username").value =
+        profile && profile.username ? profile.username : "";
+    await refreshFriendLists();
+}
+
+async function saveUsername() {
+    if (!currentUser) return;
+    const username = document.getElementById("profile-username").value.trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,24}$/.test(username)) {
+        setFriendMessage("Username must be 3–24 characters: letters, numbers, and underscores only.", true);
+        return;
+    }
+    const { error } = await supabaseClient.from("profiles").upsert({
+        id: currentUser.id, username, display_name: username
+    });
+    if (error) {
+        setFriendMessage(error.message, true);
+        return;
+    }
+    setFriendMessage("Username saved.");
+    await loadProfileAndFriends();
+}
+
+async function searchUsers() {
+    const term = document.getElementById("friend-search").value.trim().replace(/^@/, "");
+    const container = document.getElementById("friend-search-results");
+    container.innerHTML = "";
+    if (term.length < 2) {
+        setFriendMessage("Enter at least two characters to search.", true);
+        return;
+    }
+    const { data, error } = await supabaseClient.from("profiles")
+        .select("id, username, display_name")
+        .ilike("username", "%" + term + "%")
+        .neq("id", currentUser.id).limit(10);
+    if (error) {
+        setFriendMessage(error.message, true);
+        return;
+    }
+    if (!data || !data.length) {
+        container.textContent = "No matching users found.";
+        return;
+    }
+    data.forEach(profile => {
+        const item = document.createElement("div");
+        item.className = "friend-item";
+        const name = document.createElement("span");
+        name.textContent = "@" + profile.username;
+        item.appendChild(name);
+        item.appendChild(makeFriendButton("Send request", () => sendFriendRequest(profile.id)));
+        container.appendChild(item);
+    });
+}
+
+async function sendFriendRequest(recipientId) {
+    const { data: existing, error: checkError } = await supabaseClient
+        .from("friend_requests").select("id, status")
+        .or(`and(sender_id.eq.${currentUser.id},recipient_id.eq.${recipientId}),and(sender_id.eq.${recipientId},recipient_id.eq.${currentUser.id})`)
+        .limit(1);
+    if (checkError) {
+        setFriendMessage(checkError.message, true);
+        return;
+    }
+    if (existing && existing.length) {
+        setFriendMessage("A request or friendship already exists between these users.", true);
+        return;
+    }
+    const { error } = await supabaseClient.from("friend_requests").insert({
+        sender_id: currentUser.id, recipient_id: recipientId, status: "pending"
+    });
+    if (error) setFriendMessage(error.message, true);
+    else {
+        setFriendMessage("Friend request sent.");
+        await refreshFriendLists();
+    }
+}
+
+async function refreshFriendLists() {
+    if (!currentUser) return;
+    const incomingEl = document.getElementById("incoming-requests");
+    const friendsEl = document.getElementById("friends-list");
+    incomingEl.innerHTML = "";
+    friendsEl.innerHTML = "";
+
+    const { data: incoming, error: incomingError } = await supabaseClient
+        .from("friend_requests").select("id, sender_id")
+        .eq("recipient_id", currentUser.id).eq("status", "pending");
+    if (incomingError) throw incomingError;
+
+    if (!incoming || !incoming.length) incomingEl.textContent = "No pending requests.";
+    else {
+        const senderIds = incoming.map(r => r.sender_id);
+        const { data: senders, error } = await supabaseClient
+            .from("profiles").select("id, username").in("id", senderIds);
+        if (error) throw error;
+        incoming.forEach(request => {
+            const profile = (senders || []).find(p => p.id === request.sender_id);
+            const item = document.createElement("div");
+            item.className = "friend-item";
+            const name = document.createElement("span");
+            name.textContent = "@" + (profile ? profile.username : "user");
+            item.appendChild(name);
+            item.appendChild(makeFriendButton("Accept", () => respondToRequest(request.id, "accept")));
+            item.appendChild(makeFriendButton("Decline", () => respondToRequest(request.id, "decline"), true));
+            incomingEl.appendChild(item);
+        });
+    }
+
+    const { data: accepted, error: acceptedError } = await supabaseClient
+        .from("friend_requests").select("id, sender_id, recipient_id")
+        .or(`sender_id.eq.${currentUser.id},recipient_id.eq.${currentUser.id}`)
+        .eq("status", "accepted");
+    if (acceptedError) throw acceptedError;
+    if (!accepted || !accepted.length) {
+        friendsEl.textContent = "No friends yet.";
+        return;
+    }
+    const friendIds = accepted.map(r =>
+        r.sender_id === currentUser.id ? r.recipient_id : r.sender_id
+    );
+    const { data: profiles, error: profileError } = await supabaseClient
+        .from("profiles").select("id, username").in("id", friendIds);
+    if (profileError) throw profileError;
+    (profiles || []).forEach(profile => {
+        const item = document.createElement("div");
+        item.className = "friend-item";
+        const name = document.createElement("span");
+        name.textContent = "@" + profile.username;
+        item.appendChild(name);
+        item.appendChild(makeFriendButton("View map", () => viewFriendMap(profile.id, profile.username)));
+        friendsEl.appendChild(item);
+    });
+}
+
+async function respondToRequest(requestId, response) {
+    const rpcName = response === "accept" ? "accept_friend_request" : "decline_friend_request";
+    const { error } = await supabaseClient.rpc(rpcName, { request_id: requestId });
+    if (error) setFriendMessage(error.message, true);
+    else {
+        setFriendMessage(response === "accept" ? "Friend request accepted. You can both view each other's maps." : "Friend request declined.");
+        await refreshFriendLists();
+    }
+}
+
+async function viewFriendMap(friendId, username) {
+    const { data, error } = await supabaseClient.from("travel_maps")
+        .select("visited").eq("user_id", friendId).maybeSingle();
+    if (error) {
+        setFriendMessage("Could not load friend map: " + error.message, true);
+        return;
+    }
+    if (!data) {
+        setFriendMessage("This friend has not saved a map yet.");
+        return;
+    }
+    if (!viewingFriend) ownVisited = { ...visited };
+    viewingFriend = true;
+    visited = normalizeVisited(data.visited);
+    document.getElementById("readonly-notice").style.display = "block";
+    document.getElementById("message").textContent = "Viewing @" + username + "'s travel map.";
+    document.getElementById("reset-map-button")?.setAttribute("disabled", "disabled");
+    updateMap();
+    setTimeout(() => Plotly.Plots.resize(map), 50);
+}
+
+function returnToMyMap() {
+    if (!viewingFriend) return;
+    viewingFriend = false;
+    visited = { ...ownVisited };
+    document.getElementById("readonly-notice").style.display = "none";
+    document.getElementById("message").textContent = "Back to your travel map.";
+    document.getElementById("reset-map-button")?.removeAttribute("disabled");
+    updateMap();
+}
+
 
 function setAuthMessage(message, isError = false) {
     const element = document.getElementById("auth-message");
@@ -4246,7 +4501,15 @@ async function loadUserMap(session) {
         document.getElementById("tracker-content").style.display = "block";
 
         isInitializing = false;
+        viewingFriend = false;
+        ownVisited = { ...visited };
         updateMap();
+        try {
+            await loadProfileAndFriends();
+        } catch (friendError) {
+            console.error("Could not load friends:", friendError);
+            setFriendMessage("Friends setup may be incomplete: " + friendError.message, true);
+        }
 
         // Plotly was generated while its parent was hidden; resize after showing it.
         setTimeout(() => Plotly.Plots.resize(map), 100);
@@ -4273,6 +4536,10 @@ supabaseClient.auth.onAuthStateChange((event, session) => {
         initializedUserId = null;
         isInitializing = true;
         visited = {};
+        ownVisited = {};
+        viewingFriend = false;
+        currentProfile = null;
+        document.getElementById("readonly-notice").style.display = "none";
         document.getElementById("tracker-content").style.display = "none";
         document.getElementById("auth-panel").style.display = "block";
         setAuthMessage("You have been logged out.");
