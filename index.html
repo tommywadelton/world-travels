@@ -11,13 +11,14 @@
 
         body {
             margin: 0;
-            padding: 14px 22px;
+            padding: 10px 14px;
             background: #f7f8fa;
             font-family: Arial, sans-serif;
             color: #20252d;
+            min-height: 100vh;
         }
 
-        .container { max-width: 1400px; margin: auto; }
+        .container { width: 100%; max-width: none; margin: 0 auto; }
         h1 { margin: 0 0 3px; font-size: 26px; }
         .subtitle { color: #777; margin: 0 0 10px; font-size: 13px; }
 
@@ -107,7 +108,7 @@
         }
 
         .map-container { background: white; padding: 6px; border-radius: 12px; }
-        #travel-map { height: clamp(360px, 56vh, 520px) !important; width: 100%; }
+        #travel-map { height: 56vh; min-height: 280px; width: 100%; }
         .legend { display: flex; gap: 16px; margin-top: 8px; color: #666; font-size: 12px; }
         .legend-item { display: flex; align-items: center; gap: 7px; }
         .legend-color { width: 13px; height: 13px; border-radius: 3px; }
@@ -172,7 +173,7 @@
         @media (max-width: 1000px) {
             .tracker-layout { grid-template-columns: minmax(0, 1fr) 280px; gap: 12px; }
             .continent-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-            #travel-map { height: 48vh !important; min-height: 340px; }
+            #travel-map { height: 48vh; min-height: 280px; }
         }
         @media (max-width: 760px) {
             .tracker-layout { grid-template-columns: minmax(0, 1fr); }
@@ -238,7 +239,6 @@
                 <h2>Continents</h2>
                 <div id="continent-stats" class="continent-grid"></div>
 
-                <h2>States</h2>
                 <div class="stats">
                     <div class="count" id="us-states-count">0 / 50</div>
                     <div>US states visited</div>
@@ -3971,6 +3971,31 @@ let commonalityMode = false;
 let currentProfile = null;
 
 const map = document.getElementById("travel-map");
+
+// On desktop, let the map use the remaining visible screen height instead
+// of keeping a fixed height that can push its lower edge off-screen as the
+// dashboard grows. Recalculate after resizes and when the page first opens.
+function fitMapToViewport() {
+    if (window.innerWidth <= 760 || !map) return;
+
+    const mapTop = map.getBoundingClientRect().top;
+    const legend = document.getElementById("travel-legend");
+    const legendHeight = legend ? legend.getBoundingClientRect().height : 24;
+    const bottomSpace = 34;
+    const availableHeight = Math.floor(
+        window.innerHeight - mapTop - legendHeight - bottomSpace
+    );
+    const mapHeight = Math.max(280, availableHeight);
+
+    map.style.height = `${mapHeight}px`;
+    if (window.Plotly && map.data) {
+        window.Plotly.Plots.resize(map);
+    }
+}
+
+window.addEventListener("resize", fitMapToViewport);
+window.addEventListener("load", fitMapToViewport);
+requestAnimationFrame(fitMapToViewport);
 
 function randomColor() {
     const hue = Math.floor(Math.random() * 360);
