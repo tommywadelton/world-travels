@@ -90,12 +90,6 @@
         }
         .count { font-size: 23px; font-weight: bold; color: #39A66B; }
         #visited-percentage { color: #777; }
-        #continents-visited-count {
-            margin: -2px 0 9px;
-            font-size: 13px;
-            font-weight: bold;
-            color: #39A66B;
-        }
         h2 { font-size: 18px; margin: 8px 0 5px; }
 
         .search-area { display: flex; gap: 7px; margin-bottom: 7px; flex-wrap: wrap; }
@@ -232,7 +226,10 @@
                     <div>Countries &amp; regions visited</div>
                     <div id="visited-percentage">0% of countries &amp; regions</div>
                 </div>
-                <div id="continents-visited-count">Continents visited: 0/7</div>
+                <div class="stats">
+                    <div class="count" id="continents-visited-count">0 / 7</div>
+                    <div>Continents visited</div>
+                </div>
 
                 <h2>Continents</h2>
                 <div id="continent-stats" class="continent-grid"></div>
@@ -4084,7 +4081,7 @@ function updateContinentStats() {
         .filter(counts => counts.visited >= 1).length;
 
     document.getElementById("continents-visited-count").textContent =
-        `Continents visited: ${continentsVisited}/7`;
+        `${continentsVisited} / 7`;
 
     const container = document.getElementById("continent-stats");
     container.innerHTML = "";
