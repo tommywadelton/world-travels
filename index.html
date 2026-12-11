@@ -225,6 +225,7 @@
                     <div class="count" id="visited-count">0 / 200</div>
                     <div>Countries &amp; regions visited</div>
                     <div id="visited-percentage">0% of countries &amp; regions</div>
+                    <div id="continents-visited-count">Continents visited: 0/7</div>
                 </div>
 
                 <h2>Continents</h2>
@@ -4070,6 +4071,18 @@ function updateContinentStats() {
         stats[continent].total++;
         if (visited[country.code]) stats[continent].visited++;
     });
+
+    // A continent counts as visited after at least two destinations are
+    // visited there. Antarctica is the exception: its single destination
+    // is enough to count as visiting that continent.
+    const continentsVisited = Object.entries(stats).filter(([continent, counts]) =>
+        continent === "Antarctica"
+            ? counts.visited >= 1
+            : counts.visited >= 1
+    ).length;
+
+    document.getElementById("continents-visited-count").textContent =
+        `Continents visited: ${continentsVisited}/7`;
 
     const container = document.getElementById("continent-stats");
     container.innerHTML = "";
