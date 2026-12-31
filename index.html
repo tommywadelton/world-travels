@@ -205,25 +205,28 @@
             <input id="auth-email" type="email" placeholder="Email address" autocomplete="email">
             <input id="auth-password" type="password" placeholder="Password (at least 6 characters)" autocomplete="current-password">
         </div>
-        <p class="auth-name-help" style="font-size:12px;color:#777;line-height:1.5;margin:8px 0 18px;">
-            <br>When logging in, enter both names to update your profile, or leave them blank to keep your current name.<br>
+        <p class="auth-name-help" style="font-size:12px;color:#777;margin: -4px 0 12px;">
+            <br>When logging in, enter both names to update your profile, or leave them blank to keep your current name.</br>
         </p>
         <div class="auth-buttons" id="standard-auth-buttons">
             <button id="login-button" type="button" onclick="login()">Log in</button>
             <button id="signup-button" type="button" onclick="signUp()">Create account</button>
         </div>
         <p style="margin:12px 0 0;font-size:13px;"><a href="#" onclick="forgotPassword(event)">Forgot password?</a></p>
-        <div id="password-recovery-panel" style="display:none;margin-top:14px;">
-            <h3 style="margin:0 0 10px;">Choose a new password</h3>
-            <div class="auth-fields">
-                <input id="new-password" type="password" placeholder="New password (at least 6 characters)" autocomplete="new-password">
-                <input id="confirm-new-password" type="password" placeholder="Confirm new password" autocomplete="new-password">
-            </div>
-            <div class="auth-buttons">
-                <button id="update-password-button" type="button" onclick="updatePassword()">Update password</button>
-            </div>
-        </div>
         <div id="auth-message"></div>
+    </div>
+
+    <div class="auth-panel" id="password-reset-screen" style="display:none;">
+        <h2>Reset your password</h2>
+        <p>Choose a new password for your World Travels account.</p>
+        <div class="auth-fields">
+            <input id="new-password" type="password" placeholder="New password (at least 6 characters)" autocomplete="new-password">
+            <input id="confirm-new-password" type="password" placeholder="Confirm new password" autocomplete="new-password">
+        </div>
+        <div class="auth-buttons">
+            <button id="update-password-button" type="button" onclick="updatePassword()">Save new password</button>
+        </div>
+        <div id="password-reset-message" aria-live="polite"></div>
     </div>
 
     <div id="tracker-content" style="display:none;">
@@ -3971,6 +3974,10 @@ if (!window.supabase || !SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY ||
     throw new Error("Supabase configuration is missing.");
 }
 
+const initialAuthHash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+let isPasswordRecoveryFlow = initialAuthHash.get("type") === "recovery" ||
+    new URLSearchParams(window.location.search).get("type") === "recovery";
+
 const supabaseClient = window.supabase.createClient(
     SUPABASE_URL,
     SUPABASE_PUBLISHABLE_KEY,
@@ -4864,35 +4871,46 @@ async function forgotPassword(event) {
     setAuthMessage("If an account exists for that email, a password reset link has been sent. Check your inbox and spam folder.");
 }
 
+function setPasswordResetMessage(message, isError = false) {
+    const element = document.getElementById("password-reset-message");
+    element.textContent = message;
+    element.style.color = isError ? "#b42318" : "#287b4d";
+}
+
 async function updatePassword() {
     const password = document.getElementById("new-password").value;
     const confirmation = document.getElementById("confirm-new-password").value;
     if (password.length < 6) {
-        setAuthMessage("Use a password with at least 6 characters.", true);
+        setPasswordResetMessage("Use a password with at least 6 characters.", true);
         return;
     }
     if (password !== confirmation) {
-        setAuthMessage("The passwords do not match.", true);
+        setPasswordResetMessage("The passwords do not match.", true);
         return;
     }
 
     const button = document.getElementById("update-password-button");
     button.disabled = true;
-    setAuthMessage("Updating your password...");
+    setPasswordResetMessage("Updating your password...");
     const { error } = await supabaseClient.auth.updateUser({ password });
-    button.disabled = false;
-
     if (error) {
-        setAuthMessage("Could not update your password: " + error.message, true);
+        button.disabled = false;
+        setPasswordResetMessage("Could not update your password: " + error.message, true);
         return;
     }
 
+    // End the recovery session so the user must return to the normal login screen.
+    await supabaseClient.auth.signOut();
+    isPasswordRecoveryFlow = false;
     document.getElementById("new-password").value = "";
     document.getElementById("confirm-new-password").value = "";
-    document.getElementById("password-recovery-panel").style.display = "none";
-    document.getElementById("standard-auth-buttons").style.display = "flex";
-    await supabaseClient.auth.signOut();
-    setAuthMessage("Your password has been updated. You can now log in with your new password.");
+    document.getElementById("password-reset-screen").style.display = "none";
+    document.getElementById("tracker-content").style.display = "none";
+    document.getElementById("auth-panel").style.display = "block";
+    document.getElementById("auth-password").value = "";
+    button.disabled = false;
+    window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+    setAuthMessage("Your password has been updated. Please log in with your new password.");
 }
 
 async function signUp() {
@@ -5029,15 +5047,20 @@ async function loadUserMap(session) {
 
 supabaseClient.auth.onAuthStateChange((event, session) => {
     if (event === "PASSWORD_RECOVERY") {
-        // A recovery link has established a short-lived authenticated session.
-        // Keep the user on the login screen until they choose a new password.
+        isPasswordRecoveryFlow = true;
+        // Keep recovery entirely separate from the normal login and map screens.
         document.getElementById("tracker-content").style.display = "none";
-        document.getElementById("auth-panel").style.display = "block";
-        document.getElementById("standard-auth-buttons").style.display = "none";
-        document.getElementById("password-recovery-panel").style.display = "block";
-        setAuthMessage("Enter and confirm your new password below.");
+        document.getElementById("auth-panel").style.display = "none";
+        document.getElementById("password-reset-screen").style.display = "block";
+        setPasswordResetMessage("Enter and confirm your new password below.");
     } else if (session && (event === "SIGNED_IN" || event === "INITIAL_SESSION")) {
-        // Defer database work out of the auth callback.
+        // A recovery link creates a temporary session. Never treat it as a normal login.
+        if (isPasswordRecoveryFlow) {
+            document.getElementById("tracker-content").style.display = "none";
+            document.getElementById("auth-panel").style.display = "none";
+            document.getElementById("password-reset-screen").style.display = "block";
+            return;
+        }
         setTimeout(() => loadUserMap(session), 0);
     } else if (event === "SIGNED_OUT") {
         currentUser = null;
@@ -5049,8 +5072,11 @@ supabaseClient.auth.onAuthStateChange((event, session) => {
         currentProfile = null;
         document.getElementById("readonly-notice").style.display = "none";
         document.getElementById("tracker-content").style.display = "none";
-        document.getElementById("auth-panel").style.display = "block";
-        setAuthMessage("You have been logged out.");
+        if (!isPasswordRecoveryFlow) {
+            document.getElementById("password-reset-screen").style.display = "none";
+            document.getElementById("auth-panel").style.display = "block";
+            setAuthMessage("You have been logged out.");
+        }
     }
 });
 </script>
